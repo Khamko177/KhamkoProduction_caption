@@ -235,7 +235,7 @@ export const EditorForm: React.FC<EditorFormProps> = ({
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
           <span className="text-slate-400">ຟອນພາສາລາວ (Lao Font):</span>
           <span className="font-bold text-white bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-            {isKhoiHukJao ? 'Tiktok-Regular.ttf' : 'Noto Sans Lao'}
+            {isKhoiHukJao ? 'Tiktok-Regular.ttf' : 'Phetsarath (iPhone 12 Pro Max)'}
           </span>
         </div>
         <div className="text-[11px] text-slate-400">

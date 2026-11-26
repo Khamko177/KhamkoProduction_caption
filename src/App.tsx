@@ -316,7 +316,7 @@ export const App: React.FC = () => {
               </>
             ) : (
               <>
-                ອອກແບບສະເພາະສຳລັບ <strong className="text-slate-400">Khamko Production</strong> • ຟອນ Noto Sans Lao
+                ອອກແບບສະເພາະສຳລັບ <strong className="text-slate-400">Khamko Production</strong> • ຟອນ Phetsarath (iPhone 12 Pro Max)
               </>
             )}
           </p>

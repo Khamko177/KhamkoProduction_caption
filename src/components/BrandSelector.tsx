@@ -68,7 +68,7 @@ export const BrandSelector: React.FC<BrandSelectorProps> = ({
               Khamko Production
             </h2>
             <p className="text-sm text-slate-400 font-lao leading-relaxed mb-6">
-              ສ້າງຮູບພາບແຄັບຊັ່ນ ແລະ ມີມແບບ <strong>ແຈ້ງເຕືອນ iOS</strong> & <strong>ແຊທ Messenger</strong>. ປັບແຕ່ງພື້ນຫຼັງສີດຳ ຫຼື ອັບໂຫຼດຮູບພາບສ່ວນຕົວ, ຟອນມາດຕະຖານ Noto Sans Lao.
+              ສ້າງຮູບພາບແຄັບຊັ່ນ ແລະ ມີມແບບ <strong>ແຈ້ງເຕືອນ iOS</strong> & <strong>ແຊທ Messenger</strong>. ປັບແຕ່ງພື້ນຫຼັງສີດຳ ຫຼື ອັບໂຫຼດຮູບພາບສ່ວນຕົວ, ຟອນ Phetsarath (ມາດຕະຖານ iPhone 12 Pro Max).
             </p>
 
             {/* Feature Highlights */}
@@ -83,7 +83,7 @@ export const BrandSelector: React.FC<BrandSelectorProps> = ({
               </li>
               <li className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                <span>ຟອນ Noto Sans Lao & ຂະໜາດ HD 1284x900</span>
+                <span>ຟອນ Phetsarath (iPhone 12 Pro Max) & ຂະໜາດ HD 1284x900</span>
               </li>
             </ul>
           </div>

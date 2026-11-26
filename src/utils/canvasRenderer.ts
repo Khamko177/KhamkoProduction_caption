@@ -7,6 +7,8 @@ import {
 } from '../types';
 import khoiHukJaoBannerUrl from '../KhoiHukJao/banner.jpg';
 import tiktokFontUrl from '../KhoiHukJao/Tiktok-Regular.ttf';
+import phetsarathRegularUrl from '../fonts/Phetsarath-Regular.ttf';
+import phetsarathBoldUrl from '../fonts/Phetsarath-Bold.ttf';
 import JSZip from 'jszip';
 
 /**
@@ -34,9 +36,11 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Ensure custom font Tiktok-Regular is loaded into memory
+ * Ensure custom fonts (Tiktok-Regular for Khoi Huk Jao, Phetsarath for Khamko / iOS Lao) are loaded into memory
  */
 let tiktokFontLoaded = false;
+let phetsarathFontLoaded = false;
+
 async function ensureFontsLoaded(brand: BrandType) {
   if (brand === 'khoihukjao' && !tiktokFontLoaded) {
     try {
@@ -50,6 +54,28 @@ async function ensureFontsLoaded(brand: BrandType) {
       console.warn('Could not load FontFace for Tiktok-Regular', e);
     }
   }
+
+  if (!phetsarathFontLoaded) {
+    try {
+      if (typeof FontFace !== 'undefined') {
+        const fontRegular = new FontFace('Phetsarath', `url(${phetsarathRegularUrl})`, { weight: '400', style: 'normal' });
+        const fontMedium = new FontFace('Phetsarath', `url(${phetsarathRegularUrl})`, { weight: '500', style: 'normal' });
+        const fontBold = new FontFace('Phetsarath', `url(${phetsarathBoldUrl})`, { weight: '700', style: 'normal' });
+        const [loadedReg, loadedMed, loadedBold] = await Promise.all([
+          fontRegular.load(),
+          fontMedium.load(),
+          fontBold.load(),
+        ]);
+        document.fonts.add(loadedReg);
+        document.fonts.add(loadedMed);
+        document.fonts.add(loadedBold);
+        phetsarathFontLoaded = true;
+      }
+    } catch (e) {
+      console.warn('Could not load FontFace for Phetsarath', e);
+    }
+  }
+
   try {
     await document.fonts.ready;
   } catch (e) {}
@@ -454,10 +480,10 @@ async function renderDirectQuoteCanvas(
   // 1. Vẽ nền Banner chính thức của Khoi Huk Jao
   await drawCanvasBackground(ctx, canvasWidth, canvasHeight, config);
 
-  // 2. Cấu hình Font chữ: Sử dụng Tiktok-Regular cho tiếng Lào
+  // 2. Cấu hình Font chữ: Sử dụng Tiktok-Regular cho tiếng Lào (Khoi Huk Jao) hoặc Phetsarath (Khamko / iPhone 12 Pro Max)
   const primaryFontFamily = config.brand === 'khoihukjao'
-    ? `'Tiktok-Regular', 'Noto Sans Lao', sans-serif`
-    : `'Noto Sans Lao', 'Inter', sans-serif`;
+    ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
+    : `'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Noto Sans Lao', sans-serif`;
 
   // Lấy nội dung caption (từ quoteText hoặc notification đầu tiên)
   const text = (config.quoteText ?? config.notifications[0]?.caption ?? '').trim() ||
@@ -523,8 +549,8 @@ async function renderChatCanvas(
   const bubblePaddingY = isKhoiHukJao ? 20 : 22;
 
   const primaryFontFamily = isKhoiHukJao
-    ? `'Tiktok-Regular', 'Noto Sans Lao', sans-serif`
-    : `'Noto Sans Lao', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif`;
+    ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
+    : `'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif`;
 
   const messages: ChatMessage[] = config.chatMessages && config.chatMessages.length > 0
     ? config.chatMessages
@@ -682,8 +708,8 @@ async function renderNotificationCanvas(
   const maxContentWidth = cardMarginX + cardWidth - cardPaddingX - contentX;
 
   const primaryFontFamily = isKhoiHukJao
-    ? `'Tiktok-Regular', 'Noto Sans Lao', sans-serif`
-    : `'Noto Sans Lao', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif`;
+    ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
+    : `'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif`;
 
   const activeNotifications: NotificationItem[] =
     config.mode === 'double'

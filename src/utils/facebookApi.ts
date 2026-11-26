@@ -140,6 +140,7 @@ export async function testFacebookConnection(
         if (d.type === 'PAGE') {
           const targetPageId = d.profile_id || cleanPageId;
           let pageTitle = brandHint === 'khoihukjao' ? 'Khoi Huk Jao' : (brandHint === 'khamko' ? 'Khamko Production' : 'Facebook Page');
+          let isNameMismatch = false;
           try {
             const pageRes = await fetch(
               `https://graph.facebook.com/v19.0/${targetPageId}?fields=id,name&access_token=${encodeURIComponent(
@@ -148,6 +149,9 @@ export async function testFacebookConnection(
             );
             const pageData = await pageRes.json();
             if (pageData?.name) {
+              if (brandHint === 'khoihukjao' && pageData.name.toLowerCase().includes('khamko')) {
+                isNameMismatch = true;
+              }
               pageTitle = pageData.name;
             }
           } catch {
@@ -171,12 +175,16 @@ export async function testFacebookConnection(
           }
 
           const avatarUrl = await fetchAvatarSafely(targetPageId, cleanToken);
+          const mismatchWarning = isNameMismatch
+            ? '\n⚠️ ໝາຍເຫດ: Token ນີ້ເປັນຂອງເພຈ Khamko Production. ຖ້າຕ້ອງການໂພສລົງ Khoi Huk Jao ແທ້ໆ ກະລຸນາເລືອກເພຈ Khoi Huk Jao ໃນ Meta Explorer ແລ້ວ Generate Token ໃໝ່ມາວາງເດີ!'
+            : '';
+
           return {
             success: true,
             pageId: targetPageId,
             pageName: pageTitle,
             avatarUrl,
-            note: '✨ ເຊື່ອມຕໍ່ສຳເລັດ 100%! Token ມີສິດ pages_manage_posts ພ້ອມໂພສ ແລະ ຕັ້ງເວລາລົງ Planner ໄດ້ເລີຍ.',
+            note: `✨ ເຊື່ອມຕໍ່ສຳເລັດ 100%! Token ມີສິດ pages_manage_posts ພ້ອມໂພສ ແລະ ຕັ້ງເວລາລົງ Planner ໄດ້ເລີຍ.${mismatchWarning}`,
           };
         }
       }
@@ -408,6 +416,7 @@ export async function publishPhotoToFacebook({
     photoForm.append('access_token', cleanToken);
     photoForm.append('source', imageBlob, 'caption_meme.png');
     photoForm.append('published', 'false');
+    photoForm.append('temporary', 'true');
 
     const photoRes = await fetch(`https://graph.facebook.com/v19.0/${cleanPageId}/photos`, {
       method: 'POST',
@@ -435,7 +444,6 @@ export async function publishPhotoToFacebook({
     feedForm.append('access_token', cleanToken);
     feedForm.append('message', effectiveMessage);
     feedForm.append('attached_media[0]', JSON.stringify({ media_fbid: photoId }));
-    feedForm.append('attached_media', JSON.stringify([{ media_fbid: photoId }]));
     feedForm.append('published', 'false');
     feedForm.append('scheduled_publish_time', Math.floor(scheduledPublishTime).toString());
 
@@ -446,17 +454,44 @@ export async function publishPhotoToFacebook({
     const feedData = await feedRes.json();
 
     if (feedData.error) {
-      console.error('Facebook feed scheduling error:', feedData.error);
+      console.warn('Feed scheduling error, attempting direct photo schedule fallback:', feedData.error);
+
+      // Fallback: Direct photo scheduling on /{cleanPageId}/photos
+      try {
+        const directPhotoForm = new FormData();
+        directPhotoForm.append('access_token', cleanToken);
+        directPhotoForm.append('source', imageBlob, 'caption_meme.png');
+        directPhotoForm.append('published', 'false');
+        directPhotoForm.append('scheduled_publish_time', Math.floor(scheduledPublishTime).toString());
+        if (caption && caption.trim()) {
+          directPhotoForm.append('caption', caption.trim());
+        }
+
+        const directRes = await fetch(`https://graph.facebook.com/v19.0/${cleanPageId}/photos`, {
+          method: 'POST',
+          body: directPhotoForm,
+        });
+        const directData = await directRes.json();
+
+        if (directData && (directData.id || directData.post_id)) {
+          return {
+            success: true,
+            postId: directData.post_id || directData.id,
+          };
+        }
+      } catch {
+        // Continue to reporting feed error
+      }
+
+      let errorMsg = feedData.error.message || 'ບໍ່ສາມາດຕັ້ງເວລາລົງ Planner ໄດ້';
+      if (feedData.error.code === 100 && feedData.error.message?.includes('scheduled publish time')) {
+        errorMsg = 'Facebook ແຈ້ງເຕືອນ: ເວລາຕັ້ງໂພສບໍ່ຖືກຕ້ອງ ຫຼື Token ທີ່ໃຊ້ເປັນ User Token (ກະລຸນາກວດສອບວ່າໃຊ້ Page Token ແລະ ຕັ້ງເວລາລະຫວ່າງ 10 ນາທີ ຫາ 28 ມື້)';
+      }
       return {
         success: false,
-        error: feedData.error.message || 'ບໍ່ສາມາດຕັ້ງເວລາລົງ Planner ໄດ້',
+        error: errorMsg,
       };
     }
-
-    return {
-      success: true,
-      postId: feedData.id,
-    };
 
     return {
       success: true,
