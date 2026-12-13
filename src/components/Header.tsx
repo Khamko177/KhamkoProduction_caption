@@ -1,6 +1,6 @@
 import React from 'react';
 import { BrandType } from '../types';
-import { MessageSquareText, Sparkles, RefreshCw, Zap, Facebook } from 'lucide-react';
+import { MessageSquareText, Sparkles, RefreshCw, Zap, Facebook, Lock } from 'lucide-react';
 import khoiHukJaoBannerUrl from '../KhoiHukJao/banner.jpg';
 
 interface HeaderProps {
@@ -10,6 +10,7 @@ interface HeaderProps {
   onOpenBatchModal: () => void;
   onOpenFacebookSettings?: () => void;
   isFacebookConnected?: boolean;
+  onLockApp?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenBatchModal,
   onOpenFacebookSettings,
   isFacebookConnected = false,
+  onLockApp,
 }) => {
   const isKhamko = currentBrand === 'khamko';
 
@@ -144,6 +146,18 @@ export const Header: React.FC<HeaderProps> = ({
             <RefreshCw className="w-3.5 h-3.5 text-blue-400" />
             <span className="hidden md:inline">ປ່ຽນເພຈ</span>
           </button>
+
+          {/* Lock App Button */}
+          {onLockApp && (
+            <button
+              type="button"
+              onClick={onLockApp}
+              className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-amber-300 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/80 hover:border-amber-500/40 px-2.5 py-2 rounded-xl font-lao transition-all shadow-sm cursor-pointer"
+              title="ລັອກໜ້າຈໍ (ຕ້ອງໃສ່ PIN ໃໝ່)"
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+            </button>
+          )}
 
           {/* HD Quality indicator */}
           <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-400 bg-slate-800/40 border border-slate-800 px-3 py-1.5 rounded-xl font-lao">

@@ -8,6 +8,7 @@ import { BrandSelector } from './components/BrandSelector';
 import { BatchExportModal } from './components/BatchExportModal';
 import { FacebookSettingsModal } from './components/FacebookSettingsModal';
 import { FacebookPostModal } from './components/FacebookPostModal';
+import { PinLockScreen, isPinUnlocked, lockPinSession } from './components/PinLockScreen';
 import { getFacebookSettings } from './utils/facebookApi';
 import { Sparkles, Zap, Facebook } from 'lucide-react';
 
@@ -119,6 +120,8 @@ const KHOIHUKJAO_DEFAULT_CONFIG: CaptionConfig = {
 };
 
 export const App: React.FC = () => {
+  // 6-digit PIN gate on initial entrance
+  const [unlocked, setUnlocked] = useState<boolean>(() => isPinUnlocked());
   // Option selection view on initial entrance
   const [showBrandSelector, setShowBrandSelector] = useState<boolean>(true);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
@@ -198,7 +201,17 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleLockApp = () => {
+    lockPinSession();
+    setUnlocked(false);
+    setShowBrandSelector(true);
+  };
+
   const currentCaption = config.quoteText || config.notifications[0]?.caption || '';
+
+  if (!unlocked) {
+    return <PinLockScreen onUnlock={() => setUnlocked(true)} />;
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#070b14] text-slate-100 selection:bg-blue-600 selection:text-white font-sans">
@@ -208,6 +221,7 @@ export const App: React.FC = () => {
         onChangeBrand={handleSwitchBrand}
         onOpenBrandSelector={() => setShowBrandSelector(true)}
         onOpenBatchModal={() => setIsBatchModalOpen(true)}
+        onLockApp={handleLockApp}
         onOpenFacebookSettings={() => setIsFacebookSettingsOpen(true)}
         isFacebookConnected={isFacebookConnected}
       />
