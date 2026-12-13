@@ -57,8 +57,8 @@ const KHAMKO_DEFAULT_CONFIG: CaptionConfig = {
     },
   ],
   showBottomBar: true,
-  fontSize: 38,
-  autoFontSize: true,
+  fontSize: 48,
+  autoFontSize: false,
   cardTheme: 'dark',
   aspectRatio: 'original',
 };
@@ -316,7 +316,7 @@ export const App: React.FC = () => {
               </>
             ) : (
               <>
-                ອອກແບບສະເພາະສຳລັບ <strong className="text-slate-400">Khamko Production</strong> • ຟອນ Phetsarath (iPhone 12 Pro Max)
+                ອອກແບບສະເພາະສຳລັບ <strong className="text-slate-400">Khamko Production</strong> • ຟອນ Lao Sangam MN (iPhone 12 Pro Max)
               </>
             )}
           </p>

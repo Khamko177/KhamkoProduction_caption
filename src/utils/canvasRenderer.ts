@@ -7,8 +7,15 @@ import {
 } from '../types';
 import khoiHukJaoBannerUrl from '../KhoiHukJao/banner.jpg';
 import tiktokFontUrl from '../KhoiHukJao/Tiktok-Regular.ttf';
+import laoSangamUrl from '../fonts/LaoSangamMN-OT.ttf';
 import phetsarathRegularUrl from '../fonts/Phetsarath-Regular.ttf';
 import phetsarathBoldUrl from '../fonts/Phetsarath-Bold.ttf';
+import {
+  preloadEmojisFromTexts,
+  measureRichTextWidth,
+  wrapRichText,
+  drawRichText,
+} from './emojiRenderer';
 import JSZip from 'jszip';
 
 /**
@@ -36,9 +43,10 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Ensure custom fonts (Tiktok-Regular for Khoi Huk Jao, Phetsarath for Khamko / iOS Lao) are loaded into memory
+ * Ensure custom fonts (Tiktok-Regular for Khoi Huk Jao, LaoSangamMN & Phetsarath for Khamko / iPhone 12 Pro Max) are loaded into memory
  */
 let tiktokFontLoaded = false;
+let laoSangamFontLoaded = false;
 let phetsarathFontLoaded = false;
 
 async function ensureFontsLoaded(brand: BrandType) {
@@ -52,6 +60,22 @@ async function ensureFontsLoaded(brand: BrandType) {
       }
     } catch (e) {
       console.warn('Could not load FontFace for Tiktok-Regular', e);
+    }
+  }
+
+  if (!laoSangamFontLoaded) {
+    try {
+      if (typeof FontFace !== 'undefined') {
+        const fontLaoSangam = new FontFace('LaoSangamMN', `url(${laoSangamUrl})`, {
+          weight: '400',
+          style: 'normal',
+        });
+        const loadedLaoSangam = await fontLaoSangam.load();
+        document.fonts.add(loadedLaoSangam);
+        laoSangamFontLoaded = true;
+      }
+    } catch (e) {
+      console.warn('Could not load FontFace for LaoSangamMN', e);
     }
   }
 
@@ -239,7 +263,7 @@ function drawAppIcon(
 ) {
   ctx.save();
 
-  const iconRadius = size * 0.22;
+  const iconRadius = size * 0.23;
   drawRoundedRect(ctx, x, y, size, size, iconRadius);
   ctx.fillStyle = '#FFFFFF';
   ctx.fill();
@@ -249,31 +273,56 @@ function drawAppIcon(
   const innerRadius = (size * 0.76) / 2;
 
   if (appType === 'messenger') {
-    const gradient = ctx.createLinearGradient(x, y, x + size, y + size);
-    gradient.addColorStop(0, '#00B2FE');
-    gradient.addColorStop(0.5, '#006AFF');
-    gradient.addColorStop(1, '#006AFF');
+    // Authentic iOS Messenger icon (solid vibrant blue speech bubble + crisp white lightning bolt)
+    const gradient = ctx.createLinearGradient(x, y, x, y + size);
+    gradient.addColorStop(0, '#0099FF');
+    gradient.addColorStop(0.55, '#0866FF');
+    gradient.addColorStop(1, '#0866FF');
 
-    ctx.beginPath();
-    ctx.arc(centerX, centerY - 1, innerRadius, 0, Math.PI * 2);
+    const bubbleCenterY = centerY - size * 0.02;
+    const rx = size * 0.375;
+    const ry = size * 0.345;
+
     ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.ellipse(centerX, bubbleCenterY, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Smooth rounded speech-bubble tail at bottom-left
     ctx.beginPath();
-    ctx.moveTo(centerX - innerRadius * 0.55, centerY + innerRadius * 0.65);
-    ctx.lineTo(centerX - innerRadius * 0.85, centerY + innerRadius * 1.05);
-    ctx.lineTo(centerX - innerRadius * 0.15, centerY + innerRadius * 0.85);
-    ctx.fillStyle = gradient;
+    ctx.moveTo(centerX - size * 0.24, bubbleCenterY + size * 0.24);
+    ctx.lineTo(centerX - size * 0.24, bubbleCenterY + size * 0.375);
+    ctx.quadraticCurveTo(
+      centerX - size * 0.24,
+      bubbleCenterY + size * 0.405,
+      centerX - size * 0.205,
+      bubbleCenterY + size * 0.39
+    );
+    ctx.lineTo(centerX - size * 0.08, bubbleCenterY + size * 0.325);
+    ctx.closePath();
     ctx.fill();
 
+    // Crisp iOS Messenger white lightning bolt
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.moveTo(centerX - size * 0.16, centerY + size * 0.08);
-    ctx.lineTo(centerX - size * 0.02, centerY - size * 0.14);
-    ctx.lineTo(centerX + size * 0.04, centerY - size * 0.03);
-    ctx.lineTo(centerX + size * 0.17, centerY - size * 0.14);
-    ctx.lineTo(centerX + size * 0.03, centerY + size * 0.14);
-    ctx.lineTo(centerX - size * 0.03, centerY + size * 0.03);
+    ctx.moveTo(centerX - size * 0.215, bubbleCenterY + size * 0.085);
+    ctx.lineTo(centerX - size * 0.065, bubbleCenterY - size * 0.115);
+    ctx.quadraticCurveTo(
+      centerX - size * 0.045,
+      bubbleCenterY - size * 0.14,
+      centerX - size * 0.015,
+      bubbleCenterY - size * 0.115
+    );
+    ctx.lineTo(centerX + size * 0.06, bubbleCenterY - size * 0.055);
+    ctx.lineTo(centerX + size * 0.215, bubbleCenterY - size * 0.135);
+    ctx.lineTo(centerX + size * 0.065, bubbleCenterY + size * 0.075);
+    ctx.quadraticCurveTo(
+      centerX + size * 0.045,
+      bubbleCenterY + size * 0.10,
+      centerX + size * 0.015,
+      bubbleCenterY + size * 0.075
+    );
+    ctx.lineTo(centerX - size * 0.06, bubbleCenterY + size * 0.015);
     ctx.closePath();
     ctx.fill();
   } else if (appType === 'facebook') {
@@ -550,7 +599,7 @@ async function renderChatCanvas(
 
   const primaryFontFamily = isKhoiHukJao
     ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
-    : `'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif`;
+    : `'LaoSangamMN', 'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif`;
 
   const messages: ChatMessage[] = config.chatMessages && config.chatMessages.length > 0
     ? config.chatMessages
@@ -561,9 +610,14 @@ async function renderChatCanvas(
         { id: '4', side: 'right', text: 'ວ່າແຕ່ມີຈັກສອງແສນໃຫ້ຢືມບໍສ່ຽວ??' }
       ];
 
-  const fontSize = config.fontSize || (isKhoiHukJao ? 34 : 38);
-  const lineSpacing = fontSize * 1.42;
-  ctx.font = `500 ${fontSize}px ${primaryFontFamily}`;
+  if (!isKhoiHukJao) {
+    await preloadEmojisFromTexts(messages.map((m) => m.text));
+  }
+
+  const fontSize = config.fontSize || (isKhoiHukJao ? 34 : 42);
+  const lineSpacing = Math.round(fontSize * 1.44);
+  const chatFontWeight = isKhoiHukJao ? '500' : '400';
+  ctx.font = `${chatFontWeight} ${fontSize}px ${primaryFontFamily}`;
 
   interface ComputedBubble {
     message: ChatMessage;
@@ -578,11 +632,15 @@ async function renderChatCanvas(
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
-    const lines = wrapText(ctx, msg.text || '...', maxBubbleWidth - bubblePaddingX * 2);
+    const lines = isKhoiHukJao
+      ? wrapText(ctx, msg.text || '...', maxBubbleWidth - bubblePaddingX * 2)
+      : wrapRichText(ctx, msg.text || '...', maxBubbleWidth - bubblePaddingX * 2, fontSize);
 
     let longestLineWidth = 0;
     for (const line of lines) {
-      const w = ctx.measureText(line).width;
+      const w = isKhoiHukJao
+        ? ctx.measureText(line).width
+        : measureRichTextWidth(ctx, line, fontSize);
       if (w > longestLineWidth) longestLineWidth = w;
     }
 
@@ -663,15 +721,24 @@ async function renderChatCanvas(
       ctx.stroke();
     }
 
-    ctx.font = `500 ${fontSize}px ${primaryFontFamily}`;
+    ctx.font = `${chatFontWeight} ${fontSize}px ${primaryFontFamily}`;
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
 
-    let textY = bubbleY + bubblePaddingY + fontSize * 0.55;
-    for (let l = 0; l < lines.length; l++) {
-      ctx.fillText(lines[l], bubbleX + bubblePaddingX, textY);
-      textY += lineSpacing;
+    if (isKhoiHukJao) {
+      ctx.textBaseline = 'middle';
+      let textY = bubbleY + bubblePaddingY + fontSize * 0.55;
+      for (let l = 0; l < lines.length; l++) {
+        ctx.fillText(lines[l], bubbleX + bubblePaddingX, textY);
+        textY += lineSpacing;
+      }
+    } else {
+      ctx.textBaseline = 'alphabetic';
+      let textY = bubbleY + bubblePaddingY + Math.round(fontSize * 0.92);
+      for (let l = 0; l < lines.length; l++) {
+        drawRichText(ctx, lines[l], bubbleX + bubblePaddingX, textY, fontSize);
+        textY += lineSpacing;
+      }
     }
     ctx.restore();
 
@@ -696,68 +763,92 @@ async function renderNotificationCanvas(
 
   const isKhoiHukJao = config.brand === 'khoihukjao';
   const canvasWidth = isKhoiHukJao ? 1080 : 1284;
-  const cardMarginX = isKhoiHukJao ? 48 : 52;
+  const cardMarginX = isKhoiHukJao ? 48 : 42;
   const cardWidth = canvasWidth - cardMarginX * 2;
-  const cardPaddingX = isKhoiHukJao ? 36 : 40;
-  const cardPaddingY = isKhoiHukJao ? 32 : 36;
-  const iconSize = isKhoiHukJao ? 84 : 92;
-  const gapBetweenIconAndText = 24;
-  const gapBetweenCards = 22;
+  const cardPaddingLeft = isKhoiHukJao ? 36 : 42;
+  const cardPaddingRight = isKhoiHukJao ? 36 : 52;
+  const cardPaddingY = isKhoiHukJao ? 32 : 46;
+  const iconSize = isKhoiHukJao ? 84 : 114;
+  const gapBetweenIconAndText = isKhoiHukJao ? 24 : 40;
+  const gapBetweenCards = isKhoiHukJao ? 22 : 26;
 
-  const contentX = cardMarginX + cardPaddingX + iconSize + gapBetweenIconAndText;
-  const maxContentWidth = cardMarginX + cardWidth - cardPaddingX - contentX;
+  const contentX = cardMarginX + cardPaddingLeft + iconSize + gapBetweenIconAndText;
+  const maxContentWidth = cardMarginX + cardWidth - cardPaddingRight - contentX;
 
-  const primaryFontFamily = isKhoiHukJao
+  const titleFontFamily = isKhoiHukJao
     ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
-    : `'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif`;
+    : `-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'LaoSangamMN', sans-serif`;
+
+  const bodyFontFamily = isKhoiHukJao
+    ? `'Tiktok-Regular', 'Phetsarath', 'Noto Sans Lao', sans-serif`
+    : `'LaoSangamMN', 'Phetsarath', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif`;
 
   const activeNotifications: NotificationItem[] =
     config.mode === 'double'
       ? config.notifications.slice(0, 2)
       : config.notifications.slice(0, 1);
 
-  const titleFontSize = isKhoiHukJao ? 30 : 34;
-  const timeFontSize = isKhoiHukJao ? 24 : 28;
-  const headerHeight = 36;
-  const gapHeaderToBody = 18;
+  if (!isKhoiHukJao) {
+    await preloadEmojisFromTexts(
+      activeNotifications.flatMap((n) => [n.caption || '', n.pageTitle || ''])
+    );
+  }
+
+  const titleFontSize = isKhoiHukJao ? 30 : 48;
+  const timeFontSize = isKhoiHukJao ? 24 : 40;
+  const headerHeight = isKhoiHukJao ? 36 : 46;
+  const gapHeaderToBody = isKhoiHukJao ? 18 : 22;
 
   interface CardComputed {
     notification: NotificationItem;
     lines: string[];
     fontSize: number;
     lineSpacing: number;
+    totalTextBlockHeight: number;
     cardHeight: number;
   }
 
   const computedCards: CardComputed[] = activeNotifications.map((notif) => {
-    let bodyFontSize = config.fontSize || (isKhoiHukJao ? 34 : 38);
+    let bodyFontSize = config.fontSize || (isKhoiHukJao ? 34 : 48);
     if (config.autoFontSize) {
       const textLen = (notif.caption || '').length;
-      if (textLen < 35) {
-        bodyFontSize = config.mode === 'double' ? 36 : 38;
-      } else if (textLen < 85) {
-        bodyFontSize = config.mode === 'double' ? 32 : 34;
-      } else if (textLen < 150) {
-        bodyFontSize = 30;
+      if (isKhoiHukJao) {
+        if (textLen < 35) bodyFontSize = config.mode === 'double' ? 36 : 38;
+        else if (textLen < 85) bodyFontSize = config.mode === 'double' ? 32 : 34;
+        else if (textLen < 150) bodyFontSize = 30;
+        else bodyFontSize = 26;
       } else {
-        bodyFontSize = 26;
+        // Gentle scaling only if user explicitly enables autoFontSize on Khamko
+        if (textLen < 85) bodyFontSize = 48;
+        else if (textLen < 150) bodyFontSize = 44;
+        else bodyFontSize = 40;
       }
     }
 
-    ctx.font = `500 ${bodyFontSize}px ${primaryFontFamily}`;
-    const lines = wrapText(ctx, notif.caption || '...', maxContentWidth);
-    const lineSpacing = bodyFontSize * 1.42;
+    const bodyWeight = isKhoiHukJao ? '500' : '400';
+    ctx.font = `${bodyWeight} ${bodyFontSize}px ${bodyFontFamily}`;
+    const lines = isKhoiHukJao
+      ? wrapText(ctx, notif.caption || '...', maxContentWidth)
+      : wrapRichText(ctx, notif.caption || '...', maxContentWidth, bodyFontSize);
+    const lineSpacing = isKhoiHukJao
+      ? bodyFontSize * 1.42
+      : Math.round(bodyFontSize * 1.46);
 
-    const bodyTextHeight = Math.max(1, lines.length) * lineSpacing;
-    const totalContentHeight = headerHeight + gapHeaderToBody + bodyTextHeight;
-    const minCardHeight = iconSize + cardPaddingY * 2;
-    const cardHeight = Math.max(minCardHeight, totalContentHeight + cardPaddingY * 2);
+    const lineCount = Math.max(1, lines.length);
+    const bodyTextHeight =
+      lineCount === 1
+        ? Math.round(bodyFontSize * 1.05)
+        : Math.round((lineCount - 1) * lineSpacing + bodyFontSize * 1.05);
+    const totalTextBlockHeight = headerHeight + gapHeaderToBody + bodyTextHeight;
+    const minCardHeight = isKhoiHukJao ? iconSize + cardPaddingY * 2 : 230;
+    const cardHeight = Math.max(minCardHeight, Math.round(totalTextBlockHeight + cardPaddingY * 2));
 
     return {
       notification: notif,
       lines,
       fontSize: bodyFontSize,
       lineSpacing,
+      totalTextBlockHeight,
       cardHeight,
     };
   });
@@ -766,15 +857,15 @@ async function renderNotificationCanvas(
     computedCards.reduce((acc, c) => acc + c.cardHeight, 0) +
     gapBetweenCards * Math.max(0, computedCards.length - 1);
 
-  let canvasHeight = isKhoiHukJao ? 862 : 900;
+  let canvasHeight = isKhoiHukJao ? 862 : 876;
   if (!isKhoiHukJao) {
     if (config.aspectRatio === '1:1') {
       canvasHeight = 1284;
     } else if (config.aspectRatio === '16:9') {
       canvasHeight = Math.round((1284 * 9) / 16);
     } else {
-      const baseHeight = config.mode === 'double' ? 960 : 860;
-      canvasHeight = Math.max(baseHeight, totalCardsHeight + (config.mode === 'double' ? 440 : 640));
+      const baseHeight = config.mode === 'double' ? 960 : 876;
+      canvasHeight = Math.max(baseHeight, totalCardsHeight + (config.mode === 'double' ? 420 : 646));
     }
   }
 
@@ -789,64 +880,110 @@ async function renderNotificationCanvas(
   for (const card of computedCards) {
     const cardX = cardMarginX;
     const cardY = currentCardY;
-    const { notification: notif, lines, fontSize, lineSpacing, cardHeight } = card;
+    const {
+      notification: notif,
+      lines,
+      fontSize,
+      lineSpacing,
+      totalTextBlockHeight,
+      cardHeight,
+    } = card;
 
-    // Card Background
+    // Card Background (iOS 12 Pro Max Liquid Glass Notification Card)
     ctx.save();
-    const cardRadius = 46;
+    const cardRadius = isKhoiHukJao ? 46 : 68;
     drawRoundedRect(ctx, cardX, cardY, cardWidth, cardHeight, cardRadius);
 
     if (isKhoiHukJao) {
       ctx.fillStyle = config.cardTheme === 'pitchBlack' ? '#111113' : 'rgba(28, 28, 30, 0.94)';
     } else if (config.cardTheme === 'glass' || config.customBgUrl) {
-      ctx.fillStyle = 'rgba(28, 28, 30, 0.88)';
+      ctx.fillStyle = 'rgba(22, 22, 24, 0.86)';
     } else if (config.cardTheme === 'pitchBlack') {
-      ctx.fillStyle = '#141415';
+      ctx.fillStyle = '#0d0d0e';
     } else {
-      ctx.fillStyle = '#1c1c1e';
+      ctx.fillStyle = '#131313';
     }
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    if (isKhoiHukJao) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      // Subtle top inner highlight for iOS glass depth
+      const innerGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardHeight);
+      innerGrad.addColorStop(0, 'rgba(255, 255, 255, 0.035)');
+      innerGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.0)');
+      innerGrad.addColorStop(0.72, 'rgba(255, 255, 255, 0.0)');
+      innerGrad.addColorStop(1, 'rgba(255, 255, 255, 0.025)');
+      ctx.fillStyle = innerGrad;
+      ctx.fill();
+
+      // Authentic iOS specular glass rim (brighter top & bottom edges, softer dark sides)
+      const rimGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardHeight);
+      rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
+      rimGrad.addColorStop(0.16, 'rgba(255, 255, 255, 0.09)');
+      rimGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.03)');
+      rimGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.10)');
+      rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.30)');
+      ctx.strokeStyle = rimGrad;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
     ctx.restore();
 
-    // App Icon
-    const iconX = cardX + cardPaddingX;
-    const iconY = cardY + cardPaddingY;
+    // App Icon (vertically centered inside card on Khamko / iPhone 12 Pro Max)
+    const iconX = cardX + cardPaddingLeft;
+    const iconY = isKhoiHukJao
+      ? cardY + cardPaddingY
+      : cardY + Math.round((cardHeight - iconSize) / 2);
     drawAppIcon(ctx, notif.appType || 'messenger', iconX, iconY, iconSize);
 
-    // Header
-    const headerY = iconY + titleFontSize * 0.72;
+    // Header (Title + Timestamp)
+    const textBlockTopY = isKhoiHukJao
+      ? iconY
+      : cardY + Math.round((cardHeight - totalTextBlockHeight) / 2);
+    const headerY = isKhoiHukJao
+      ? iconY + titleFontSize * 0.72
+      : textBlockTopY + Math.round(titleFontSize * 0.80);
 
     ctx.save();
-    ctx.font = `700 ${titleFontSize}px ${primaryFontFamily}`;
+    ctx.font = `${isKhoiHukJao ? '700' : '600'} ${titleFontSize}px ${titleFontFamily}`;
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     const displayTitle = notif.pageTitle || (isKhoiHukJao ? 'Khoi Huk Jao' : 'Khamko Production');
-    ctx.fillText(displayTitle, contentX, headerY);
+    if (isKhoiHukJao) {
+      ctx.fillText(displayTitle, contentX, headerY);
+    } else {
+      drawRichText(ctx, displayTitle, contentX, headerY, titleFontSize);
+    }
 
-    ctx.font = `400 ${timeFontSize}px ${primaryFontFamily}`;
-    ctx.fillStyle = '#8e8e93';
+    ctx.font = `400 ${timeFontSize}px ${titleFontFamily}`;
+    ctx.fillStyle = isKhoiHukJao ? '#8e8e93' : '#98989D';
     ctx.textAlign = 'right';
-    const timeX = cardX + cardWidth - cardPaddingX;
+    const timeX = cardX + cardWidth - cardPaddingRight;
     ctx.fillText(notif.timestamp || 'now', timeX, headerY);
     ctx.restore();
 
     // Body
     ctx.save();
-    ctx.font = `500 ${fontSize}px ${primaryFontFamily}`;
+    ctx.font = `${isKhoiHukJao ? '500' : '400'} ${fontSize}px ${bodyFontFamily}`;
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
 
-    let currentLineY = headerY + gapHeaderToBody + fontSize;
+    let currentLineY = isKhoiHukJao
+      ? headerY + gapHeaderToBody + fontSize
+      : headerY + gapHeaderToBody + Math.round(fontSize * 0.96);
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      ctx.fillText(line, contentX, currentLineY);
+      if (isKhoiHukJao) {
+        ctx.fillText(line, contentX, currentLineY);
+      } else {
+        drawRichText(ctx, line, contentX, currentLineY, fontSize);
+      }
       currentLineY += lineSpacing;
     }
     ctx.restore();
