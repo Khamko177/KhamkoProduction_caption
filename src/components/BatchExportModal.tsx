@@ -11,7 +11,8 @@ import {
   getFacebookSettings,
   publishPhotoToFacebook,
   FIXED_DAILY_SLOTS,
-  computeDailyScheduleTimeline,
+  resolveBatchScheduleItems,
+  CustomScheduleOverride,
   PlannedScheduleItem,
 } from '../utils/facebookApi';
 import {
@@ -26,6 +27,8 @@ import {
   Eye,
   Layers,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   FolderArchive,
   RefreshCw,
   Facebook,
@@ -36,6 +39,8 @@ import {
   Settings,
   ChevronDown,
   ChevronUp,
+  Pin,
+  RotateCcw,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -101,15 +106,67 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   const [batchStartTime, setBatchStartTime] = useState<string>('07:45');
   const [batchIntervalHours, setBatchIntervalHours] = useState<number>(4);
 
-  // Compute planned schedule timeline reactively
+  // Per-item pinned schedule overrides & inline editor index
+  const [scheduleOverrides, setScheduleOverrides] = useState<Record<number, CustomScheduleOverride>>({});
+  const [editingScheduleIndex, setEditingScheduleIndex] = useState<number | null>(null);
+
+  // Compute full resolved schedule timeline reactively (supports both fixed5 & custom + per-item pins)
   const plannedSchedule = useMemo<PlannedScheduleItem[]>(() => {
-    return computeDailyScheduleTimeline(
+    return resolveBatchScheduleItems({
       captions,
-      batchStartDate,
+      strategy: scheduleStrategy,
+      startDateStr: batchStartDate,
       startSlotIndex,
-      FIXED_DAILY_SLOTS
-    );
-  }, [captions, batchStartDate, startSlotIndex]);
+      customStartTime: batchStartTime,
+      intervalHours: batchIntervalHours,
+      overrides: scheduleOverrides,
+    });
+  }, [
+    captions,
+    scheduleStrategy,
+    batchStartDate,
+    startSlotIndex,
+    batchStartTime,
+    batchIntervalHours,
+    scheduleOverrides,
+  ]);
+
+  const overrideCount = Object.keys(scheduleOverrides).length;
+  const duplicateCount = useMemo(
+    () => plannedSchedule.filter((item) => item.isDuplicateTime).length,
+    [plannedSchedule]
+  );
+
+  // Color-coded badge helper by period
+  const getSlotBadgeStyle = (slotId: string, isError: boolean, isDuplicate: boolean) => {
+    if (isError) {
+      return 'bg-red-500/15 border-red-500/40 text-red-300 hover:bg-red-500/25';
+    }
+    if (isDuplicate) {
+      return 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30';
+    }
+    switch (slotId) {
+      case 'morning':
+        return 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25';
+      case 'noon':
+        return 'bg-yellow-500/15 border-yellow-500/35 text-yellow-200 hover:bg-yellow-500/25';
+      case 'afternoon':
+        return 'bg-orange-500/15 border-orange-500/35 text-orange-300 hover:bg-orange-500/25';
+      case 'evening':
+        return 'bg-indigo-500/15 border-indigo-400/40 text-indigo-300 hover:bg-indigo-500/25';
+      case 'night':
+        return 'bg-purple-500/15 border-purple-400/40 text-purple-300 hover:bg-purple-500/25';
+      default:
+        return 'bg-blue-500/15 border-blue-500/35 text-blue-300 hover:bg-blue-500/25';
+    }
+  };
+
+  // Format YYYY-MM-DD as DD/MM
+  const formatShortDate = (dateStr: string) => {
+    const parts = (dateStr || '').split('-');
+    if (parts.length !== 3) return dateStr;
+    return `${parts[2]}/${parts[1]}`;
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -207,10 +264,69 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     setRawText(presetCaptions.join('\n'));
   };
 
-  // Remove single caption from list
+  // Remove single caption from list (and shift scheduleOverrides cleanly)
   const handleRemoveCaption = (index: number) => {
     const updated = captions.filter((_, i) => i !== index);
     setRawText(updated.join('\n'));
+    setScheduleOverrides((prev) => {
+      const next: Record<number, CustomScheduleOverride> = {};
+      for (const [keyStr, val] of Object.entries(prev)) {
+        const k = Number(keyStr);
+        if (k < index) next[k] = val;
+        else if (k > index) next[k - 1] = val;
+      }
+      return next;
+    });
+    if (editingScheduleIndex === index) {
+      setEditingScheduleIndex(null);
+    } else if (editingScheduleIndex !== null && editingScheduleIndex > index) {
+      setEditingScheduleIndex(editingScheduleIndex - 1);
+    }
+  };
+
+  // Move caption up or down by 1 position so user can match caption to desired time slot
+  const handleMoveCaption = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= captions.length) return;
+
+    const updated = [...captions];
+    [updated[index], updated[targetIdx]] = [updated[targetIdx], updated[index]];
+    setRawText(updated.join('\n'));
+
+    // Swap overrides if either index had a custom pin
+    setScheduleOverrides((prev) => {
+      const next = { ...prev };
+      const ovA = prev[index];
+      const ovB = prev[targetIdx];
+      if (ovB) next[index] = ovB;
+      else delete next[index];
+      if (ovA) next[targetIdx] = ovA;
+      else delete next[targetIdx];
+      return next;
+    });
+
+    if (selectedPreviewIndex === index) setSelectedPreviewIndex(targetIdx);
+    else if (selectedPreviewIndex === targetIdx) setSelectedPreviewIndex(index);
+
+    if (editingScheduleIndex === index) setEditingScheduleIndex(targetIdx);
+    else if (editingScheduleIndex === targetIdx) setEditingScheduleIndex(index);
+  };
+
+  // Update per-item custom schedule override (pins date & time for that specific caption)
+  const handleUpdateItemSchedule = (index: number, dateStr: string, timeStr: string) => {
+    setScheduleOverrides((prev) => ({
+      ...prev,
+      [index]: { dateStr, timeStr },
+    }));
+  };
+
+  // Reset single item back to automatic schedule
+  const handleResetItemSchedule = (index: number) => {
+    setScheduleOverrides((prev) => {
+      const next = { ...prev };
+      delete next[index];
+      return next;
+    });
   };
 
   // Start Batch Generation & ZIP Download
@@ -269,23 +385,21 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       return;
     }
 
-    // Validation for past/too soon or too far slots in fixed5 mode
-    if (scheduleStrategy === 'fixed5') {
-      const pastItem = plannedSchedule.find((item) => item.isPastOrTooSoon);
-      if (pastItem) {
-        alert(
-          `ຮອບເວລາ ${pastItem.dateStr} ${pastItem.timeStr} ແມ່ນຜ່ານມາແລ້ວ ຫຼື ໄວກວ່າ 10 ນາທີ.\n(Facebook กำหนดให้ตั้งเวลาล่วงหน้าอย่างน้อย 10 นาทีขึ้นไป)\n\n👉 ກະລຸນາເລືອກເລີ່ມຈາກ "ມື້ອື່ນ" ຫຼື ເລືອກຮອບເວລາຖັດໄປເດີ!`
-        );
-        return;
-      }
+    // Validation for past/too soon or too far slots across ALL resolved items (auto + pinned)
+    const pastItem = plannedSchedule.find((item) => item.isPastOrTooSoon);
+    if (pastItem) {
+      alert(
+        `ແຄັບຊັ່ນ #${pastItem.captionIndex + 1} (${pastItem.dateStr} ${pastItem.timeStr}) ແມ່ນຜ່ານມາແລ້ວ ຫຼື ໄວກວ່າ 10 ນາທີ.\n(Facebook กำหนดให้ตั้งเวลาล่วงหน้าอย่างน้อย 10 นาทีขึ้นไป)\n\n👉 ກະລຸນາເລືອກເລີ່ມຈາກ "ມື້ອື່ນ" ຫຼື ແກ້ໄຂເວລາຂອງຂໍ້ນັ້ນກ່ອນເດີ!`
+      );
+      return;
+    }
 
-      const tooFarItem = plannedSchedule.find((item) => item.isTooFarInFuture);
-      if (tooFarItem) {
-        alert(
-          `ຮອບເວລາ ${tooFarItem.dateStr} ${tooFarItem.timeStr} ແມ່ນໄກເກີນ 28 ມື້!\n\n⚠️ Facebook Graph API ອະນຸຍາດໃຫ້ຕັ້ງເວລາລ່ວງໜ້າໄດ້ສູງສຸດ 28 ມື້ເທົ່ານັ້ນ (ไม่เกิน 28 วัน).\n👉 ກະລຸນາເລືອກວັນທີເລີ່ມຕົ້ນໃຫ້ຢູ່ພາຍໃນ 28 ມື້ເດີ!`
-        );
-        return;
-      }
+    const tooFarItem = plannedSchedule.find((item) => item.isTooFarInFuture);
+    if (tooFarItem) {
+      alert(
+        `ແຄັບຊັ່ນ #${tooFarItem.captionIndex + 1} (${tooFarItem.dateStr} ${tooFarItem.timeStr}) ແມ່ນໄກເກີນ 28 ມື້!\n\n⚠️ Facebook Graph API ອະນຸຍາດໃຫ້ຕັ້ງເວລາລ່ວງໜ້າໄດ້ສູງສຸດ 28 ມື້ເທົ່ານັ້ນ (ไม่เกิน 28 วัน).\n👉 ກະລຸນາປັບວັນທີໃຫ້ຢູ່ພາຍໃນ 28 ມື້ເດີ!`
+      );
+      return;
     }
 
     setIsScheduling(true);
@@ -296,31 +410,14 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     let successCount = 0;
     let failCount = 0;
 
-    // Base start timestamp in seconds for custom mode
-    const startDateTime = new Date(`${batchStartDate}T${batchStartTime}:00`);
-    const baseStartSec = Math.floor(startDateTime.getTime() / 1000);
-
     // Create an offscreen canvas for rendering
     const offscreen = document.createElement('canvas');
 
     for (let i = 0; i < captions.length; i++) {
       const captionText = captions[i];
-
-      // Determine scheduled timestamp based on chosen strategy
-      let scheduledSec: number;
-      let timeLabel: string;
-
-      if (scheduleStrategy === 'fixed5') {
-        const plannedItem = plannedSchedule[i];
-        scheduledSec = plannedItem?.scheduledTimestampSec || baseStartSec + i * 3600 * 4;
-        timeLabel = plannedItem ? `${plannedItem.dateStr} ${plannedItem.timeStr} ${plannedItem.slotIcon}` : '';
-      } else {
-        scheduledSec = baseStartSec + i * (batchIntervalHours * 3600);
-        const scheduleDateObj = new Date(scheduledSec * 1000);
-        timeLabel = `${scheduleDateObj.toLocaleDateString('th-TH')} ${scheduleDateObj.getHours()}:${String(
-          scheduleDateObj.getMinutes()
-        ).padStart(2, '0')}`;
-      }
+      const plannedItem = plannedSchedule[i];
+      const scheduledSec = plannedItem.scheduledTimestampSec;
+      const timeLabel = `${formatShortDate(plannedItem.dateStr)} ${plannedItem.timeStr} ${plannedItem.slotIcon}`;
 
       setScheduleProgress({
         current: i + 1,
@@ -532,63 +629,252 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
               </div>
             )}
 
-            {/* Parsed Captions List */}
+            {/* Parsed Captions List with Interactive Per-Item Schedule */}
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between flex-wrap gap-1.5">
                 <span className="text-xs font-bold text-slate-300 font-lao flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5 text-blue-400" />
-                  <span>ລາຍການແຄັບຊັ່ນທີ່ຈະສ້າງ:</span>
+                  <span>ລາຍການແຄັບຊັ່ນ & ເວລາໂພສ:</span>
                 </span>
-                <span className="text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30 px-2.5 py-0.5 rounded-full font-mono">
-                  {captions.length} ຮູບພາບ
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {duplicateCount > 0 && (
+                    <span className="text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full font-lao">
+                      ⚠️ ຊ້ຳເວລາ {duplicateCount} ຂໍ້
+                    </span>
+                  )}
+                  {overrideCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduleOverrides({});
+                        setEditingScheduleIndex(null);
+                      }}
+                      className="text-[10px] font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer font-lao transition-colors"
+                      title="ລ້າງເວລາທີ່ປັກໝຸດເອງທັງໝົດ"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>ຣີເຊັດ ({overrideCount})</span>
+                    </button>
+                  )}
+                  <span className="text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30 px-2.5 py-0.5 rounded-full font-mono">
+                    {captions.length} ຮູບພາບ
+                  </span>
+                </div>
               </div>
+
+              {captions.length > 0 && (
+                <p className="text-[10px] text-slate-400 font-lao">
+                  💡 ຄລິກທີ່ປ້າຍວັນ-ເວລາ ເພື່ອປັກໝຸດເວລາໂພສສະເພາະຂໍ້ນັ້ນ ຫຼື ກົດ ↑/↓ ເພື່ອສະຫຼັບຮອບເວລາ
+                </p>
+              )}
 
               {captions.length === 0 ? (
                 <div className="bg-slate-950/50 border border-slate-800/80 rounded-xl p-6 text-center text-xs text-slate-500 font-lao">
                   ຍັງບໍ່ມີແຄັບຊັ່ນເທື່ອ. ກະລຸນາວາງຂໍ້ຄວາມ ຫຼື ອັບໂຫຼດໄຟລ໌ດ້ານເທິງ
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-[290px] overflow-y-auto pr-1">
                   {captions.map((caption, idx) => {
                     const isSelected = idx === selectedPreviewIndex;
+                    const scheduleItem = plannedSchedule[idx];
+                    const isEditing = editingScheduleIndex === idx;
+                    const hasTimeError = Boolean(
+                      scheduleItem && (scheduleItem.isPastOrTooSoon || scheduleItem.isTooFarInFuture)
+                    );
+                    const isDuplicate = Boolean(scheduleItem?.isDuplicateTime);
+
                     return (
                       <div
                         key={idx}
-                        onClick={() => setSelectedPreviewIndex(idx)}
-                        className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                        className={`rounded-xl border text-xs transition-all ${
                           isSelected
-                            ? 'bg-blue-600/20 border-blue-500 text-white'
+                            ? 'bg-blue-600/15 border-blue-500/80 text-white'
                             : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
                         }`}
                       >
-                        <div className="flex items-center gap-2 overflow-hidden">
-                          <span className="w-5 h-5 rounded bg-slate-800 text-slate-400 flex items-center justify-center font-mono text-[10px] shrink-0">
-                            #{String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span className={`truncate ${isKhoiHukJao ? 'font-tiktok' : 'font-lao'}`}>
-                            {caption}
-                          </span>
+                        <div
+                          onClick={() => setSelectedPreviewIndex(idx)}
+                          className="p-2 flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="w-5 h-5 rounded bg-slate-800 text-slate-400 flex items-center justify-center font-mono text-[10px] shrink-0">
+                              #{String(idx + 1).padStart(2, '0')}
+                            </span>
+
+                            {/* Interactive Schedule Badge */}
+                            {scheduleItem && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedPreviewIndex(idx);
+                                  setEditingScheduleIndex(isEditing ? null : idx);
+                                }}
+                                className={`px-2 py-0.5 rounded-lg border text-[10px] font-mono font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition-all ${getSlotBadgeStyle(
+                                  scheduleItem.slotId,
+                                  hasTimeError,
+                                  isDuplicate
+                                )}`}
+                                title="ຄລິກເພື່ອແກ້ໄຂວັນ-ເວລາໂພສຂອງແຄັບຊັ່ນນີ້"
+                              >
+                                {scheduleItem.isCustomOverride && (
+                                  <Pin className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                                )}
+                                <span>{formatShortDate(scheduleItem.dateStr)}</span>
+                                <span className="opacity-50">•</span>
+                                <span>{scheduleItem.slotIcon}</span>
+                                <span>{scheduleItem.timeStr}</span>
+                              </button>
+                            )}
+
+                            <span className={`truncate ${isKhoiHukJao ? 'font-tiktok' : 'font-lao'}`}>
+                              {caption}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {isDuplicate && (
+                              <span
+                                className="text-[9px] font-bold text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded font-lao mr-0.5"
+                                title="ມີແຄັບຊັ່ນອື່ນຕັ້ງວັນ-ເວລາດຽວກັນ"
+                              >
+                                ⚠️ ຊ້ຳ
+                              </span>
+                            )}
+                            {hasTimeError && (
+                              <span
+                                className="text-[9px] font-bold text-red-300 bg-red-500/15 px-1.5 py-0.5 rounded font-lao mr-0.5"
+                                title={
+                                  scheduleItem?.isPastOrTooSoon
+                                    ? 'ເວລາຜ່ານມາແລ້ວ ຫຼື ໄວກວ່າ 10 ນາທີ'
+                                    : 'ໄກເກີນ 28 ມື້'
+                                }
+                              >
+                                {scheduleItem?.isPastOrTooSoon ? 'ຜ່ານແລ້ວ' : '>28ມື້'}
+                              </span>
+                            )}
+
+                            {/* Move Up / Down buttons */}
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMoveCaption(idx, -1);
+                              }}
+                              className="text-slate-400 hover:text-white disabled:opacity-25 p-1 rounded hover:bg-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              title="ເລື່ອນຂຶ້ນ (ສະຫຼັບໄປຮອບເວລາກ່ອນໜ້າ)"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === captions.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMoveCaption(idx, 1);
+                              }}
+                              className="text-slate-400 hover:text-white disabled:opacity-25 p-1 rounded hover:bg-slate-800 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              title="ເລື່ອນລົງ (ສະຫຼັບໄປຮອບເວລາຖັດໄປ)"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveCaption(idx);
+                              }}
+                              className="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10 transition-colors cursor-pointer"
+                              title="ລຶບແຄັບຊັ່ນນີ້"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isSelected && (
-                            <span className="text-[10px] font-semibold text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded font-lao">
-                              ກຳລັງເບິ່ງ
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveCaption(idx);
-                            }}
-                            className="text-slate-500 hover:text-red-400 p-1 rounded hover:bg-red-500/10 transition-colors"
-                            title="ລຶບແຄັບຊັ່ນນີ້"
+                        {/* Inline Per-Item Schedule Editor */}
+                        {isEditing && scheduleItem && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2.5 pb-2.5 pt-2 border-t border-slate-800/80 bg-slate-900/90 rounded-b-xl space-y-2 animate-in fade-in"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                            <div className="flex items-center justify-between text-[10px] font-lao">
+                              <span className="text-blue-300 font-semibold flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                <span>ປັກໝຸດວັນ-ເວລາສະເພາະແຄັບຊັ່ນ #{idx + 1}:</span>
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {scheduleItem.isCustomOverride && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetItemSchedule(idx)}
+                                    className="text-amber-300 hover:text-amber-200 flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                    <span>ຄືນຄ່າອັດຕະໂນມັດ</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingScheduleIndex(null)}
+                                  className="text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                  ປິດ
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Quick 5-slot period buttons */}
+                            <div className="grid grid-cols-5 gap-1">
+                              {FIXED_DAILY_SLOTS.map((slot) => {
+                                const isActiveSlot = scheduleItem.timeStr === slot.time;
+                                return (
+                                  <button
+                                    key={slot.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateItemSchedule(idx, scheduleItem.dateStr, slot.time)
+                                    }
+                                    className={`py-1 px-1 rounded-lg border text-center transition-all cursor-pointer ${
+                                      isActiveSlot
+                                        ? 'bg-blue-600/30 border-blue-400 text-white'
+                                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+                                    }`}
+                                  >
+                                    <span className="text-[10px] block leading-none">{slot.icon}</span>
+                                    <span className="text-[10px] font-mono font-bold block mt-0.5">
+                                      {slot.time}
+                                    </span>
+                                    <span className="text-[8px] text-slate-400 font-lao block">
+                                      {slot.periodName}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Custom Date & Time Inputs */}
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="date"
+                                value={scheduleItem.dateStr}
+                                onChange={(e) =>
+                                  handleUpdateItemSchedule(idx, e.target.value, scheduleItem.timeStr)
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                              <input
+                                type="time"
+                                value={scheduleItem.timeStr}
+                                onChange={(e) =>
+                                  handleUpdateItemSchedule(idx, scheduleItem.dateStr, e.target.value)
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -627,12 +913,27 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                 )}
               </div>
 
-              {/* Preview Caption Text */}
-              <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 text-xs text-slate-300 line-clamp-2 leading-relaxed">
-                <span className="font-semibold text-slate-400 font-mono text-[10px] block mb-0.5">
-                  ແຄັບຊັ່ນທີ #{selectedPreviewIndex + 1}:
-                </span>
-                <span className={isKhoiHukJao ? 'font-tiktok' : 'font-lao'}>
+              {/* Preview Caption Text + Scheduled Time */}
+              <div className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-400 font-mono text-[10px]">
+                    ແຄັບຊັ່ນທີ #{selectedPreviewIndex + 1}:
+                  </span>
+                  {plannedSchedule[selectedPreviewIndex] && (
+                    <span className="text-[10px] font-mono text-blue-300 bg-blue-500/10 border border-blue-500/25 px-2 py-0.5 rounded-full flex items-center gap-1">
+                      {plannedSchedule[selectedPreviewIndex].isCustomOverride && (
+                        <Pin className="w-2.5 h-2.5 text-amber-300" />
+                      )}
+                      <span>
+                        📅 {formatShortDate(plannedSchedule[selectedPreviewIndex].dateStr)} •{' '}
+                        {plannedSchedule[selectedPreviewIndex].slotIcon}{' '}
+                        {plannedSchedule[selectedPreviewIndex].timeStr} (
+                        {plannedSchedule[selectedPreviewIndex].periodName})
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <span className={`block line-clamp-2 ${isKhoiHukJao ? 'font-tiktok' : 'font-lao'}`}>
                   {captions[selectedPreviewIndex] || 'ບໍ່ມີຂໍ້ມູນ'}
                 </span>
               </div>

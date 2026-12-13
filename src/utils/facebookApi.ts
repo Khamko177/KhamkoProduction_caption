@@ -529,6 +529,11 @@ export const FIXED_DAILY_SLOTS: DailyTimeSlot[] = [
   { id: 'night', time: '22:45', label: '22:45 (ຮອບເດິກ)', icon: '🌌', periodName: 'ເດິກ' },
 ];
 
+export interface CustomScheduleOverride {
+  dateStr: string; // YYYY-MM-DD
+  timeStr: string; // HH:mm
+}
+
 export interface PlannedScheduleItem {
   captionIndex: number;
   captionText: string;
@@ -538,8 +543,45 @@ export interface PlannedScheduleItem {
   slotLabel: string;
   slotIcon: string;
   slotId: string;
+  periodName: string;
   isPastOrTooSoon: boolean;
   isTooFarInFuture: boolean;
+  isCustomOverride?: boolean;
+  isDuplicateTime?: boolean;
+}
+
+/**
+ * Determine period metadata (icon, label, slotId, periodName) for any HH:mm time string
+ */
+export function getPeriodMetaForTime(timeStr: string): {
+  slotId: string;
+  slotIcon: string;
+  periodName: string;
+  slotLabel: string;
+} {
+  const exactSlot = FIXED_DAILY_SLOTS.find((s) => s.time === timeStr);
+  if (exactSlot) {
+    return {
+      slotId: exactSlot.id,
+      slotIcon: exactSlot.icon,
+      periodName: exactSlot.periodName,
+      slotLabel: exactSlot.label,
+    };
+  }
+  const [h = 0] = (timeStr || '07:45').split(':').map(Number);
+  if (h >= 5 && h < 11) {
+    return { slotId: 'morning', slotIcon: '🌅', periodName: 'ເຊົ້າ', slotLabel: `${timeStr} (ຕອນເຊົ້າ)` };
+  }
+  if (h >= 11 && h < 15) {
+    return { slotId: 'noon', slotIcon: '☀️', periodName: 'ທ່ຽງ', slotLabel: `${timeStr} (ຕອນທ່ຽງ)` };
+  }
+  if (h >= 15 && h < 19) {
+    return { slotId: 'afternoon', slotIcon: '🌇', periodName: 'ແລງ', slotLabel: `${timeStr} (ຕອນແລງ)` };
+  }
+  if (h >= 19 && h < 22) {
+    return { slotId: 'evening', slotIcon: '🌙', periodName: 'ຄ່ຳ', slotLabel: `${timeStr} (ຕອນຄ່ຳ)` };
+  }
+  return { slotId: 'night', slotIcon: '🌌', periodName: 'ເດິກ', slotLabel: `${timeStr} (ຮອບເດິກ)` };
 }
 
 /**
@@ -583,8 +625,11 @@ export function computeDailyScheduleTimeline(
       slotLabel: slot.label,
       slotIcon: slot.icon,
       slotId: slot.id,
+      periodName: slot.periodName,
       isPastOrTooSoon: scheduledTimestampSec < minFutureSec,
       isTooFarInFuture: scheduledTimestampSec > maxFutureSec,
+      isCustomOverride: false,
+      isDuplicateTime: false,
     });
 
     currentSlotIdx++;
@@ -595,4 +640,105 @@ export function computeDailyScheduleTimeline(
   }
 
   return result;
+}
+
+/**
+ * Resolves full batch schedule combining either fixed5 or custom interval strategy
+ * with per-item pinned overrides and duplicate-time detection.
+ */
+export function resolveBatchScheduleItems(params: {
+  captions: string[];
+  strategy: 'fixed5' | 'custom';
+  startDateStr: string;
+  startSlotIndex: number;
+  customStartTime: string;
+  intervalHours: number;
+  overrides: Record<number, CustomScheduleOverride>;
+}): PlannedScheduleItem[] {
+  const {
+    captions,
+    strategy,
+    startDateStr,
+    startSlotIndex,
+    customStartTime,
+    intervalHours,
+    overrides,
+  } = params;
+
+  if (captions.length === 0) return [];
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const minFutureSec = nowSec + 10 * 60;
+  const maxFutureSec = nowSec + 28 * 24 * 60 * 60;
+
+  // 1. Compute base auto-schedule items
+  let baseItems: PlannedScheduleItem[];
+  if (strategy === 'fixed5') {
+    baseItems = computeDailyScheduleTimeline(captions, startDateStr, startSlotIndex, FIXED_DAILY_SLOTS);
+  } else {
+    const startDateObj = new Date(`${startDateStr}T${customStartTime || '07:45'}:00`);
+    const baseStartMs = Number.isNaN(startDateObj.getTime()) ? Date.now() + 3600 * 1000 : startDateObj.getTime();
+    baseItems = captions.map((captionText, i) => {
+      const dt = new Date(baseStartMs + i * intervalHours * 3600 * 1000);
+      const dateStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+        dt.getDate()
+      ).padStart(2, '0')}`;
+      const timeStr = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      const meta = getPeriodMetaForTime(timeStr);
+      const scheduledTimestampSec = Math.floor(dt.getTime() / 1000);
+      return {
+        captionIndex: i,
+        captionText,
+        dateStr,
+        timeStr,
+        scheduledTimestampSec,
+        slotLabel: meta.slotLabel,
+        slotIcon: meta.slotIcon,
+        slotId: meta.slotId,
+        periodName: meta.periodName,
+        isPastOrTooSoon: scheduledTimestampSec < minFutureSec,
+        isTooFarInFuture: scheduledTimestampSec > maxFutureSec,
+        isCustomOverride: false,
+        isDuplicateTime: false,
+      };
+    });
+  }
+
+  // 2. Apply per-item pinned overrides
+  const merged = baseItems.map((item, idx) => {
+    const ov = overrides[idx];
+    if (!ov || !ov.dateStr || !ov.timeStr) return item;
+
+    const [y, m, d] = ov.dateStr.split('-').map(Number);
+    const [h, min] = ov.timeStr.split(':').map(Number);
+    const dt = new Date(y, (m || 1) - 1, d || 1, h || 0, min || 0, 0, 0);
+    const scheduledTimestampSec = Math.floor(dt.getTime() / 1000);
+    const meta = getPeriodMetaForTime(ov.timeStr);
+
+    return {
+      ...item,
+      dateStr: ov.dateStr,
+      timeStr: ov.timeStr,
+      scheduledTimestampSec,
+      slotLabel: meta.slotLabel,
+      slotIcon: meta.slotIcon,
+      slotId: meta.slotId,
+      periodName: meta.periodName,
+      isPastOrTooSoon: scheduledTimestampSec < minFutureSec,
+      isTooFarInFuture: scheduledTimestampSec > maxFutureSec,
+      isCustomOverride: true,
+    };
+  });
+
+  // 3. Detect duplicate date+time collisions
+  const keyCounts = new Map<string, number>();
+  for (const item of merged) {
+    const k = `${item.dateStr}|${item.timeStr}`;
+    keyCounts.set(k, (keyCounts.get(k) || 0) + 1);
+  }
+
+  return merged.map((item) => ({
+    ...item,
+    isDuplicateTime: (keyCounts.get(`${item.dateStr}|${item.timeStr}`) || 0) > 1,
+  }));
 }
