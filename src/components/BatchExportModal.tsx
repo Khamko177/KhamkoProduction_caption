@@ -92,8 +92,9 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     errors: string[];
   } | null>(null);
 
-  // Strategy: 'fixed5' (5 posts/day: 07:45, 12:00, 17:15, 20:15, 22:45) vs 'custom'
-  const [scheduleStrategy, setScheduleStrategy] = useState<'fixed5' | 'custom'>('fixed5');
+  // Strategy: 'fixed5' (5 posts/day) | 'selectedSlots' (1..5 specific slots/day) | 'custom' (interval hours)
+  const [scheduleStrategy, setScheduleStrategy] = useState<'fixed5' | 'selectedSlots' | 'custom'>('fixed5');
+  const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>(['morning']);
 
   // Default start date: tomorrow (ensures all 5 slots start cleanly in the future)
   const tomorrow = new Date();
@@ -110,13 +111,14 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   const [scheduleOverrides, setScheduleOverrides] = useState<Record<number, CustomScheduleOverride>>({});
   const [editingScheduleIndex, setEditingScheduleIndex] = useState<number | null>(null);
 
-  // Compute full resolved schedule timeline reactively (supports both fixed5 & custom + per-item pins)
+  // Compute full resolved schedule timeline reactively (supports fixed5, selectedSlots & custom + per-item pins)
   const plannedSchedule = useMemo<PlannedScheduleItem[]>(() => {
     return resolveBatchScheduleItems({
       captions,
       strategy: scheduleStrategy,
       startDateStr: batchStartDate,
       startSlotIndex,
+      selectedSlotIds,
       customStartTime: batchStartTime,
       intervalHours: batchIntervalHours,
       overrides: scheduleOverrides,
@@ -126,6 +128,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     scheduleStrategy,
     batchStartDate,
     startSlotIndex,
+    selectedSlotIds,
     batchStartTime,
     batchIntervalHours,
     scheduleOverrides,
@@ -136,6 +139,25 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     () => plannedSchedule.filter((item) => item.isDuplicateTime).length,
     [plannedSchedule]
   );
+  const validWithin28Days = useMemo(
+    () => plannedSchedule.filter((item) => !item.isTooFarInFuture),
+    [plannedSchedule]
+  );
+  const tooFarCount = plannedSchedule.length - validWithin28Days.length;
+
+  const toggleSelectedSlot = (slotId: string) => {
+    setSelectedSlotIds((prev) => {
+      if (prev.includes(slotId)) {
+        if (prev.length <= 1) return prev; // Keep at least 1 slot selected
+        return prev.filter((id) => id !== slotId);
+      }
+      return [...prev, slotId];
+    });
+  };
+
+  const selectOnlySlot = (slotId: string) => {
+    setSelectedSlotIds([slotId]);
+  };
 
   // Color-coded badge helper by period
   const getSlotBadgeStyle = (slotId: string, isError: boolean, isDuplicate: boolean) => {
@@ -370,7 +392,7 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
   };
 
   // Start Batch Scheduling to Facebook Graph API
-  const handleBatchScheduleToFacebook = async () => {
+  const handleBatchScheduleToFacebook = async (onlyWithin28Days: boolean = false) => {
     if (captions.length === 0 || isScheduling) return;
 
     const fbSettings = getFacebookSettings();
@@ -385,8 +407,17 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       return;
     }
 
-    // Validation for past/too soon or too far slots across ALL resolved items (auto + pinned)
-    const pastItem = plannedSchedule.find((item) => item.isPastOrTooSoon);
+    const itemsToSchedule = onlyWithin28Days
+      ? plannedSchedule.filter((item) => !item.isTooFarInFuture)
+      : plannedSchedule;
+
+    if (itemsToSchedule.length === 0) {
+      alert('ບໍ່ມີໂພສທີ່ຢູ່ພາຍໃນ 28 ມື້! ກະລຸນາປັບວັນທີເລີ່ມຕົ້ນໃຫ້ຢູ່ພາຍໃນ 28 ມື້ເດີ.');
+      return;
+    }
+
+    // Validation for past/too soon or too far slots
+    const pastItem = itemsToSchedule.find((item) => item.isPastOrTooSoon);
     if (pastItem) {
       alert(
         `ແຄັບຊັ່ນ #${pastItem.captionIndex + 1} (${pastItem.dateStr} ${pastItem.timeStr}) ແມ່ນຜ່ານມາແລ້ວ ຫຼື ໄວກວ່າ 10 ນາທີ.\n(Facebook กำหนดให้ตั้งเวลาล่วงหน้าอย่างน้อย 10 นาทีขึ้นไป)\n\n👉 ກະລຸນາເລືອກເລີ່ມຈາກ "ມື້ອື່ນ" ຫຼື ແກ້ໄຂເວລາຂອງຂໍ້ນັ້ນກ່ອນເດີ!`
@@ -394,17 +425,19 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
       return;
     }
 
-    const tooFarItem = plannedSchedule.find((item) => item.isTooFarInFuture);
-    if (tooFarItem) {
-      alert(
-        `ແຄັບຊັ່ນ #${tooFarItem.captionIndex + 1} (${tooFarItem.dateStr} ${tooFarItem.timeStr}) ແມ່ນໄກເກີນ 28 ມື້!\n\n⚠️ Facebook Graph API ອະນຸຍາດໃຫ້ຕັ້ງເວລາລ່ວງໜ້າໄດ້ສູງສຸດ 28 ມື້ເທົ່ານັ້ນ (ไม่เกิน 28 วัน).\n👉 ກະລຸນາປັບວັນທີໃຫ້ຢູ່ພາຍໃນ 28 ມື້ເດີ!`
-      );
-      return;
+    if (!onlyWithin28Days) {
+      const tooFarItem = itemsToSchedule.find((item) => item.isTooFarInFuture);
+      if (tooFarItem) {
+        alert(
+          `ແຄັບຊັ່ນ #${tooFarItem.captionIndex + 1} (${tooFarItem.dateStr} ${tooFarItem.timeStr}) ແມ່ນໄກເກີນ 28 ມື້!\n\n⚠️ Facebook Graph API ອະນຸຍາດໃຫ້ຕັ້ງເວລາລ່ວງໜ້າໄດ້ສູງສຸດ 28 ມື້ເທົ່ານັ້ນ.\n👉 ທ່ານສາມາດກົດປຸ່ມ "ສົ່ງສະເພາະ ${validWithin28Days.length} ໂພສພາຍໃນ 28 ມື້" ໄດ້ເລີຍໂດຍບໍ່ຕ້ອງລຶບແຄັບຊັ່ນ!`
+        );
+        return;
+      }
     }
 
     setIsScheduling(true);
     setScheduleSummary(null);
-    setScheduleProgress({ current: 0, total: captions.length, statusText: 'ກຳລັງເລີ່ມຕົ້ນ...' });
+    setScheduleProgress({ current: 0, total: itemsToSchedule.length, statusText: 'ກຳລັງເລີ່ມຕົ້ນ...' });
 
     const errors: string[] = [];
     let successCount = 0;
@@ -413,16 +446,16 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
     // Create an offscreen canvas for rendering
     const offscreen = document.createElement('canvas');
 
-    for (let i = 0; i < captions.length; i++) {
-      const captionText = captions[i];
-      const plannedItem = plannedSchedule[i];
+    for (let i = 0; i < itemsToSchedule.length; i++) {
+      const plannedItem = itemsToSchedule[i];
+      const captionText = plannedItem.captionText;
       const scheduledSec = plannedItem.scheduledTimestampSec;
       const timeLabel = `${formatShortDate(plannedItem.dateStr)} ${plannedItem.timeStr} ${plannedItem.slotIcon}`;
 
       setScheduleProgress({
         current: i + 1,
-        total: captions.length,
-        statusText: `ກຳລັງຕັ້ງເວລາຮູບທີ ${i + 1}/${captions.length} (${timeLabel})...`,
+        total: itemsToSchedule.length,
+        statusText: `ກຳລັງຕັ້ງເວລາຮູບທີ ${i + 1}/${itemsToSchedule.length} (${timeLabel})...`,
       });
 
       try {
@@ -1071,39 +1104,163 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                     )}
                   </div>
 
-                  {/* Mode Switcher: 5 Fixed Slots per Day vs Custom Interval */}
+                  {/* Mode Switcher: 5 Fixed Slots vs Specific Slots vs Custom Interval */}
                   <div className="space-y-1 font-lao">
                     <label className="text-[11px] text-slate-400 font-semibold block">
                       ຮູບແບບການຕັ້ງເວລາ (Schedule Mode):
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-1.5">
                       <button
                         type="button"
                         onClick={() => setScheduleStrategy('fixed5')}
-                        className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                           scheduleStrategy === 'fixed5'
                             ? 'bg-blue-600/25 border-blue-500 text-white shadow-md shadow-blue-500/10 ring-1 ring-blue-500/40'
                             : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        <span>✨ ມື້ລະ 5 ໂພສຄົງທີ່</span>
+                        <span>✨ 5 ໂພສ/ມື້</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setScheduleStrategy('selectedSlots')}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                          scheduleStrategy === 'selectedSlots'
+                            ? 'bg-emerald-600/25 border-emerald-500 text-white shadow-md shadow-emerald-500/10 ring-1 ring-emerald-500/40'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <span>🎯 ເລືອກຮອບສະເພາະ</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setScheduleStrategy('custom')}
-                        className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                           scheduleStrategy === 'custom'
                             ? 'bg-blue-600/25 border-blue-500 text-white shadow-md shadow-blue-500/10 ring-1 ring-blue-500/40'
                             : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        <span>ກຳນົດໄລຍະຫ່າງເອງ</span>
+                        <span>⏱️ ກຳນົດເອງ</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Fixed 5 Posts/Day View */}
-                  {scheduleStrategy === 'fixed5' ? (
+                  {/* Mode Views */}
+                  {scheduleStrategy === 'selectedSlots' ? (
+                    <div className="space-y-3 pt-1">
+                      {/* Multi-select Specific Slots Picker */}
+                      <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300 font-lao">
+                          <span>ເລືອກຮອບເວລາທີ່ຕ້ອງການ (1–5 ຮອບ):</span>
+                          <span className="text-[10px] text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-500/30 font-mono">
+                            {selectedSlotIds.length} ໂພສ / ມື້
+                          </span>
+                        </div>
+
+                        {/* Quick Single-Slot 1-click Pills */}
+                        <div className="flex flex-wrap items-center gap-1 font-lao">
+                          <span className="text-[9px] text-slate-500 mr-0.5">ເລືອກດ່ວນ 1 ຮອບ:</span>
+                          {FIXED_DAILY_SLOTS.map((slot) => {
+                            const isOnlyThis =
+                              selectedSlotIds.length === 1 && selectedSlotIds[0] === slot.id;
+                            return (
+                              <button
+                                key={`quick-${slot.id}`}
+                                type="button"
+                                onClick={() => selectOnlySlot(slot.id)}
+                                className={`text-[10px] px-2 py-0.5 rounded-full border transition-all cursor-pointer ${
+                                  isOnlyThis
+                                    ? 'bg-emerald-600/30 border-emerald-400 text-emerald-200 font-bold'
+                                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'
+                                }`}
+                              >
+                                {slot.icon} ສະເພາະ {slot.time}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Toggleable 5-Slot Cards (Multi-select) */}
+                        <div className="grid grid-cols-5 gap-1 text-center font-mono">
+                          {FIXED_DAILY_SLOTS.map((slot) => {
+                            const isChecked = selectedSlotIds.includes(slot.id);
+                            return (
+                              <button
+                                key={slot.id}
+                                type="button"
+                                onClick={() => toggleSelectedSlot(slot.id)}
+                                className={`relative p-1.5 rounded-lg border cursor-pointer transition-all ${
+                                  isChecked
+                                    ? 'bg-emerald-600/25 border-emerald-400 text-white ring-1 ring-emerald-400/30'
+                                    : 'bg-slate-900/70 border-slate-800 text-slate-500 hover:border-slate-700 hover:text-slate-300'
+                                }`}
+                                title={`ຄລິກເພື່ອເປີດ/ປິດຮອບ ${slot.label}`}
+                              >
+                                {isChecked && (
+                                  <span className="absolute top-0.5 right-1 text-[9px] text-emerald-300 font-bold">
+                                    ✓
+                                  </span>
+                                )}
+                                <span className="text-xs block">{slot.icon}</span>
+                                <span className="text-[11px] font-bold block">{slot.time}</span>
+                                <span className="text-[9px] opacity-80 block font-lao">
+                                  {slot.periodName}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Start Date Control */}
+                      <div className="space-y-1 font-lao">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] text-slate-400">ເລີ່ມວັນທີ:</label>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = new Date();
+                                target.setDate(target.getDate() + 1);
+                                setBatchStartDate(target.toISOString().split('T')[0]);
+                              }}
+                              className="text-[9px] text-blue-400 hover:underline cursor-pointer"
+                            >
+                              ມື້ອື່ນ
+                            </button>
+                            <span className="text-slate-600">|</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const today = new Date().toISOString().split('T')[0];
+                                setBatchStartDate(today);
+                              }}
+                              className="text-[9px] text-slate-400 hover:underline cursor-pointer"
+                            >
+                              ມື້ນີ້
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="date"
+                          value={batchStartDate}
+                          onChange={(e) => setBatchStartDate(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                        />
+                        <div className="flex items-center justify-between text-[10px] pt-0.5">
+                          <span className="text-slate-400">
+                            ໂຄຕ້າ: <strong className="text-emerald-300">{selectedSlotIds.length} ໂພສ/ມື້</strong> • ສູງສຸດ ~<strong className="text-white">{selectedSlotIds.length * 28}</strong> ໂພສ (28 ມື້)
+                          </span>
+                          {captions.length > 0 && (
+                            <span className="text-slate-400">
+                              ໃຊ້ <strong>{Math.ceil(captions.length / Math.max(1, selectedSlotIds.length))}</strong> ມື້
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : scheduleStrategy === 'fixed5' ? (
                     <div className="space-y-3 pt-1">
                       {/* Fixed 5 Slots Banner */}
                       <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-1.5">
@@ -1378,10 +1535,42 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                     </div>
                   )}
 
+                  {/* 28-Day Quota Warning & One-Click Valid-Only Schedule Helper */}
+                  {tooFarCount > 0 && captions.length > 0 && !isScheduling && (
+                    <div className="bg-amber-500/10 border border-amber-500/35 rounded-xl p-3 space-y-2 font-lao">
+                      <div className="flex items-start gap-2 text-xs text-amber-200">
+                        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <p className="font-bold">
+                            ⚠️ ມີ {tooFarCount} ໂພສທີ່ເກີນ 28 ມື້ (ຈາກທັງໝົດ {captions.length} ໂພສ)
+                          </p>
+                          <p className="text-[11px] text-amber-200/80 leading-relaxed">
+                            Facebook ອະນຸຍາດຕັ້ງລ່ວງໜ້າໄດ້ບໍ່ເກີນ 28 ມື້. ທ່ານສາມາດກົດປຸ່ມດ້ານລຸ່ມເພື່ອສົ່ງສະເພາະ{' '}
+                            <strong className="text-white">{validWithin28Days.length} ໂພສທຳອິດ</strong>{' '}
+                            ໄດ້ທັນທີ ໂດຍບໍ່ຕ້ອງລຶບແຄັບຊັ່ນທີ່ເຫຼືອ!
+                          </p>
+                        </div>
+                      </div>
+                      {validWithin28Days.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleBatchScheduleToFacebook(true)}
+                          disabled={isScheduling || isGenerating}
+                          className="w-full py-2.5 px-3 rounded-xl font-bold text-xs text-white bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>
+                            🚀 ຕັ້ງເວລາສະເພາະ {validWithin28Days.length} ໂພສ (ພາຍໃນ 28 ມື້)
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* Action Button */}
                   <button
                     type="button"
-                    onClick={handleBatchScheduleToFacebook}
+                    onClick={() => handleBatchScheduleToFacebook(false)}
                     disabled={captions.length === 0 || isScheduling || isGenerating}
                     className="w-full py-3 px-4 rounded-xl font-bold text-xs text-white bg-blue-600 hover:bg-blue-500 active:scale-95 transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer font-lao disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -1394,7 +1583,9 @@ export const BatchExportModal: React.FC<BatchExportModalProps> = ({
                       <>
                         <Calendar className="w-3.5 h-3.5" />
                         <span>
-                          {scheduleStrategy === 'fixed5'
+                          {scheduleStrategy === 'selectedSlots'
+                            ? `🚀 ຢືນຢັນຕັ້ງເວລາ ${captions.length} ໂພສ (ມື້ລະ ${selectedSlotIds.length} ໂພສ) ລົງ Meta Planner`
+                            : scheduleStrategy === 'fixed5'
                             ? `🚀 ຢືນຢັນຕັ້ງເວລາ ${captions.length} ໂພສ (ມື້ລະ 5 ໂພສ) ລົງ Meta Planner`
                             : `🚀 ຢືນຢັນຕັ້ງເວລາ ${captions.length} ໂພສລົງ Meta Planner`}
                         </span>

@@ -648,9 +648,10 @@ export function computeDailyScheduleTimeline(
  */
 export function resolveBatchScheduleItems(params: {
   captions: string[];
-  strategy: 'fixed5' | 'custom';
+  strategy: 'fixed5' | 'selectedSlots' | 'custom';
   startDateStr: string;
   startSlotIndex: number;
+  selectedSlotIds?: string[];
   customStartTime: string;
   intervalHours: number;
   overrides: Record<number, CustomScheduleOverride>;
@@ -660,6 +661,7 @@ export function resolveBatchScheduleItems(params: {
     strategy,
     startDateStr,
     startSlotIndex,
+    selectedSlotIds,
     customStartTime,
     intervalHours,
     overrides,
@@ -675,6 +677,11 @@ export function resolveBatchScheduleItems(params: {
   let baseItems: PlannedScheduleItem[];
   if (strategy === 'fixed5') {
     baseItems = computeDailyScheduleTimeline(captions, startDateStr, startSlotIndex, FIXED_DAILY_SLOTS);
+  } else if (strategy === 'selectedSlots') {
+    const idSet = new Set(selectedSlotIds && selectedSlotIds.length > 0 ? selectedSlotIds : ['morning']);
+    const activeSlots = FIXED_DAILY_SLOTS.filter((s) => idSet.has(s.id));
+    const safeSlots = activeSlots.length > 0 ? activeSlots : [FIXED_DAILY_SLOTS[0]];
+    baseItems = computeDailyScheduleTimeline(captions, startDateStr, 0, safeSlots);
   } else {
     const startDateObj = new Date(`${startDateStr}T${customStartTime || '07:45'}:00`);
     const baseStartMs = Number.isNaN(startDateObj.getTime()) ? Date.now() + 3600 * 1000 : startDateObj.getTime();
